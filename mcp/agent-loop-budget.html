@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Loop Budget Simulator</title>
+<style>
+:root{color-scheme:light;font:15px/1.5 system-ui,sans-serif;color:#142438;background:#f4f7fa}*{box-sizing:border-box}body{margin:0;padding:12px}main{max-width:800px;margin:auto;background:white;border:1px solid #dce4ec;border-radius:16px;overflow:hidden}header{background:#0d2037;color:white;padding:20px 22px}header small{color:#a3e635;font-weight:700;letter-spacing:.09em}h1{font-size:23px;margin:6px 0}p{margin:6px 0}header p{color:#cbd5e1;font-size:13px}.content{padding:20px}.controls{display:grid;gap:14px}.field label{display:flex;justify-content:space-between;gap:12px;font-weight:600}.field output{white-space:nowrap;color:#075985;font-variant-numeric:tabular-nums}input[type=range]{width:100%;accent-color:#0284c7;margin:7px 0 0}input[type=number]{width:100%;border:1px solid #cbd5e1;border-radius:8px;padding:9px;font:inherit;margin-top:5px}.two,.metrics{display:grid;grid-template-columns:1fr 1fr;gap:12px}.metrics{margin:20px 0}.metric{border:1px solid #dce4ec;border-radius:10px;padding:12px}.metric span{display:block;color:#526477;font-size:12px}.metric strong{font-size:25px;font-variant-numeric:tabular-nums}.chart{display:grid;gap:8px;margin:12px 0}.barrow{display:grid;grid-template-columns:32px 1fr 72px;gap:8px;align-items:center;font-size:12px}.bar{height:21px;display:flex;overflow:hidden;border-radius:4px;background:#edf2f7}.in{background:#0284c7}.out{background:#84cc16}.legend{display:flex;gap:16px;font-size:12px}.key{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}.note{font-size:12px;color:#526477}.warning{color:#9a3412;background:#fff7ed;padding:10px;border-radius:8px;margin:12px 0}button{font:inherit;padding:8px 14px;background:white;border:1px solid #94a3b8;border-radius:8px;cursor:pointer;color:#142438}button:focus-visible,input:focus-visible{outline:3px solid #38bdf8;outline-offset:3px}h2{font-size:16px;margin:0 0 8px}hr{border:0;border-top:1px solid #dce4ec;margin:4px 0}@media(max-width:420px){body{padding:4px}.content{padding:12px}header{padding:16px}.metric strong{font-size:20px}.field label{font-size:13px}.two{gap:8px}}
+</style>
+</head>
+<body><main><header><small>SKIVIGO · AI ENGINEERING · 5.5</small><h1>Agent Loop Budget Simulator</h1><p>Изменяйте лимиты и наблюдайте, как растёт потребление токенов.</p></header><div class="content">
+<form id="controls" class="controls" novalidate>
+<div class="field"><label for="requests">Максимум запросов LLM <output id="requests-v" for="requests"></output></label><input id="requests" type="range" min="1" max="12" value="4"></div>
+<div class="field"><label for="calls">Максимум инструментальных вызовов <output id="calls-v" for="calls"></output></label><input id="calls" type="range" min="0" max="10" value="3"></div><hr>
+<div class="field"><label for="initial">Первоначальный входной контекст <output id="initial-v" for="initial"></output></label><input id="initial" type="range" min="100" max="10000" step="100" value="800"></div>
+<div class="field"><label for="growth">Рост контекста за итерацию <output id="growth-v" for="growth"></output></label><input id="growth" type="range" min="0" max="3000" step="100" value="400"></div>
+<div class="field"><label for="output">Выходных токенов за запрос <output id="output-v" for="output"></output></label><input id="output" type="range" min="50" max="1024" value="250"></div>
+<div class="two"><div><label for="priceIn">Входной тариф, $ / 1 млн</label><input id="priceIn" type="number" min="0" max="1000000" step="any" value="1"></div><div><label for="priceOut">Выходной тариф, $ / 1 млн</label><input id="priceOut" type="number" min="0" max="1000000" step="any" value="4"></div></div>
+<div><button type="reset">Сбросить параметры</button></div></form>
+<section class="metrics" aria-live="polite"><div class="metric"><span>Запросов к модели</span><strong id="rounds"></strong></div><div class="metric"><span>Инструментальных вызовов</span><strong id="toolCalls"></strong></div><div class="metric"><span>Всего токенов</span><strong id="total"></strong></div><div class="metric"><span>Расчётная стоимость, USD</span><strong id="cost"></strong></div></section>
+<h2>Потребление токенов по итерациям</h2><div class="legend"><span><i class="key in"></i>Input</span><span><i class="key out"></i>Output</span></div><div id="chart" class="chart"></div><p id="breakdown" class="note"></p><p id="warning" class="warning" hidden>Расчётное потребление превышает порог 12 000 токенов. Реальный Agent Loop проверяет бюджет после каждого ответа и может остановиться раньше.</p><p id="price-warning" class="warning" hidden>Введите корректные неотрицательные тарифы до 1 000 000 долларов за миллион токенов.</p><p class="note">Учебный сценарий: один инструмент за итерацию, затем финальный ответ. Расчёт предполагает использование всего доступного бюджета вызовов и не моделирует досрочную остановку по токенам. Тарифы условные, кэширование не учитывается. Запросы к API не выполняются, введённые данные никуда не отправляются.</p><noscript><p class="warning">Для работы симулятора необходимо включить JavaScript.</p></noscript></div></main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const fmt = n => n.toLocaleString('ru-RU');
+function calculate(requests,calls,initial,growth,output,priceIn,priceOut){
+ const rounds=Math.min(requests,calls+1);
+ const rows=Array.from({length:rounds},(_,i)=>({input:initial+i*growth,output}));
+ const totalIn=rows.reduce((sum,r)=>sum+r.input,0),totalOut=rounds*output;
+ return {rounds,rows,totalIn,totalOut,total:totalIn+totalOut,cost:(totalIn*priceIn+totalOut*priceOut)/1e6};
+}
+function render(){
+ const ids=['requests','calls','initial','growth','output'];
+ const values=ids.map(id=>Number(el(id).value));
+ ids.forEach((id,i)=>{el(id+'-v').textContent=fmt(values[i]);});
+ const prices=['priceIn','priceOut'].map(id=>el(id).valueAsNumber);
+ const valid=prices.every(n=>Number.isFinite(n)&&n>=0&&n<=1e6);
+ const r=calculate(...values,...(valid?prices:[0,0]));
+ el('rounds').textContent=r.rounds;el('toolCalls').textContent=r.rounds-1;el('total').textContent=fmt(r.total);el('cost').textContent=valid?'$'+r.cost.toFixed(6):'—';
+ el('warning').hidden=r.total<=12000;el('price-warning').hidden=valid;
+ el('breakdown').textContent=`Input: ${fmt(r.totalIn)} · Output: ${fmt(r.totalOut)}`;
+ const max=Math.max(...r.rows.map(x=>x.input+x.output));
+ el('chart').replaceChildren(...r.rows.map((row,i)=>{
+  const wrapper=document.createElement('div');wrapper.className='barrow';
+  const label=document.createElement('span');label.textContent='#'+(i+1);
+  const bar=document.createElement('div');bar.className='bar';bar.setAttribute('role','img');bar.setAttribute('aria-label',`Вход: ${row.input}, выход: ${row.output}`);
+  for(const [key,cls] of [['input','in'],['output','out']]){const segment=document.createElement('div');segment.className=cls;segment.style.width=(row[key]/max*100)+'%';bar.append(segment);}
+  const number=document.createElement('span');number.textContent=fmt(row.input+row.output);wrapper.append(label,bar,number);return wrapper;
+ }));
+}
+el('controls').addEventListener('input',render);el('controls').addEventListener('submit',e=>e.preventDefault());el('controls').addEventListener('reset',()=>requestAnimationFrame(render));render();
+</script></body></html>
